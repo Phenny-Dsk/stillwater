@@ -224,7 +224,7 @@ kbd{font:12px ui-monospace,monospace;background:rgba(255,255,255,.1);border-radi
   <div class="ph"><h2>Settings</h2><button class="x" data-close aria-label="Close">×</button></div>
   <h3>Game</h3>
   <div class="tg"><div>Cards per draw<small>New draw mode starts with the next deal</small></div><div class="seg" id="setDraw"><button data-v="1">Draw 1</button><button data-v="3">Draw 3</button></div></div>
-  <div class="tg"><label for="setWin">Winnable deals only<small>The solver checks every deal before it reaches you</small></label><input type="checkbox" class="sw" id="setWin"></div>
+  <div class="tg"><div>Deals<small id="dealsNote"></small></div><div class="seg" id="setDeals" style="width:250px"><button data-v="natural">Natural</button><button data-v="expert">Expert</button><button data-v="random">Random</button></div></div>
   <div class="tg"><label for="setAuto">Auto-play safe cards<small>Sends cards to the foundation when nothing still needs them</small></label><input type="checkbox" class="sw" id="setAuto"></div>
   <div class="tg"><div>Score shown<small>Both are always tracked in stats</small></div><div class="seg" id="setScore"><button data-v="std">Standard</button><button data-v="vegas">Vegas</button></div></div>
   <div class="tg"><label for="setTimer">Show timer</label><input type="checkbox" class="sw" id="setTimer"></div>
@@ -327,6 +327,41 @@ function solverModule(self){
     else if(m.k==='tt'){const a=n.tab[m.i];const x=a.splice(a.length-m.n);for(const c of x)n.tab[m.j].push(c);fix(n,m.i)}
     else{n.found[m.s]--;n.tab[m.j].push(m.s*13+n.found[m.s])}
     return n}
+  // Human-style player: sees only face-up cards, makes the obvious move, draws when stuck.
+  // With rng it makes different reasonable choices (which column, which target) each playthrough.
+  function natural(st,draw,rng){
+    const mix=a=>{if(rng)for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));const x=a[i];a[i]=a[j];a[j]=x}return a};
+    const tab=st.tab.map(a=>a.slice()),down=st.down.slice(),found=st.found.slice();let stock=st.stock.slice(),waste=st.waste.slice();
+    const top=i=>tab[i].length?tab[i][tab[i].length-1]:-1,fx=i=>{if(down[i]>0&&tab[i].length===down[i])down[i]--};
+    let first=null;const note=m=>{if(!first)first=m};
+    function step(){
+      for(const i of mix([0,1,2,3,4,5,6])){const t=top(i);if(t>=0&&tab[i].length>down[i]&&canF({found},t)){note({k:'tf',i});tab[i].pop();found[S(t)]++;fx(i);return true}}
+      if(waste.length&&canF({found},waste[waste.length-1])){note({k:'wf',d:0});found[S(waste.pop())]++;return true}
+      const order=rng?mix([0,1,2,3,4,5,6]):[0,1,2,3,4,5,6].sort((a,b)=>down[b]-down[a]);
+      for(const i of order){if(!down[i]||tab[i].length===down[i])continue;const c=tab[i][down[i]];
+        for(const j of mix([0,1,2,3,4,5,6])){if(j===i)continue;const t=top(j);
+          if((t<0&&R(c)===12)||fits(c,t)){note({k:'tt',i,n:tab[i].length-down[i],j});for(const x of tab[i].splice(down[i]))tab[j].push(x);fx(i);return true}}}
+      for(let i=0;i<7;i++){for(let b=down[i]+1;b<tab[i].length;b++){if(!canF({found},tab[i][b-1]))continue;const c=tab[i][b];
+        for(let j=0;j<7;j++){if(j!==i&&fits(c,top(j))){note({k:'tt',i,n:tab[i].length-b,j});for(const x of tab[i].splice(b))tab[j].push(x);return true}}}}
+      if(waste.length){const c=waste[waste.length-1];
+        for(const j of mix([0,1,2,3,4,5,6])){const t=top(j);if((t<0&&R(c)===12)||fits(c,t)){note({k:'wt',d:0,j});tab[j].push(waste.pop());return true}}}
+      const kingWaiting=(waste.length&&R(waste[waste.length-1])===12)||tab.some((a,i)=>down[i]>0&&a.length>down[i]&&R(a[down[i]])===12);
+      if(kingWaiting&&!tab.some(a=>!a.length))for(let i=0;i<7;i++){if(down[i]||!tab[i].length||R(tab[i][0])===12)continue;
+        for(let j=0;j<7;j++){if(j!==i&&fits(tab[i][0],top(j))){note({k:'tt',i,n:tab[i].length,j});for(const x of tab[i].splice(0))tab[j].push(x);return true}}}
+      return false}
+    let idle=0,guard=0;
+    while(guard++<3000){
+      if(found[0]+found[1]+found[2]+found[3]===52)return{won:true,first};
+      if(step()){idle=0;continue}
+      if(!stock.length&&!waste.length)break;
+      note({k:'wt',d:1});
+      if(!stock.length){stock=waste.reverse();waste=[]}
+      else{const n=Math.min(draw,stock.length);for(let k=0;k<n;k++)waste.push(stock.pop())}
+      if(++idle>(stock.length+waste.length)/draw+3)break}
+    return{won:false,first}}
+  // A deal is natural if the plain human-style player, or one of 8 varied playthroughs, wins it.
+  function naturalWin(st,draw,seed){const a=natural(st,draw,null);if(a.won)return a;
+    for(let k=1;k<=8;k++){const b=natural(st,draw,rng((seed>>>0)*977+k));if(b.won)return b}return null}
   function solve(st,draw,limit,ms){const seen=new Set();let nodes=0,abort=false;const t0=Date.now();
     function dfs(s){if(abort)return null;
       if(++nodes>limit||(ms&&(nodes&511)===0&&Date.now()-t0>ms)){abort=true;return null}
@@ -341,15 +376,17 @@ function solverModule(self){
     const r=dfs(s0);return{status:r?'win':abort?'limit':'lose',moves:r||[],nodes}}
   function handle(m){
     if(m.type==='solve')return Object.assign({id:m.id},solve(m.st,m.draw,m.limit,m.ms));
-    if(m.type==='find'){for(let k=0;k<(m.tries||40);k++){const seed=(m.start+k)>>>0;
-        if(solve(dealState(seed),m.draw,m.limit,m.ms).status==='win')return{id:m.id,seed,ok:true}}
+    if(m.type==='hint'){const n=naturalWin(m.st,m.draw,m.seed||1);if(n&&n.first)return{id:m.id,status:'win',moves:[n.first],natural:true};
+      return Object.assign({id:m.id},solve(m.st,m.draw,m.limit,m.ms))}
+    if(m.type==='find'){const nat=m.level!=='expert';for(let k=0;k<(nat?600:(m.tries||40));k++){const seed=(m.start+k)>>>0;
+        if(nat?naturalWin(dealState(seed),m.draw,seed):solve(dealState(seed),m.draw,m.limit,m.ms).status==='win')return{id:m.id,seed,ok:true}}
       return{id:m.id,seed:m.start>>>0,ok:false}}
     if(m.type==='rewind'){const t0=Date.now();for(let i=0;i<m.states.length;i++){if(Date.now()-t0>m.total)break;
         if(solve(m.states[i],m.draw,m.limit,m.ms).status==='win')return{id:m.id,index:i}}
       return{id:m.id,index:-1}}
     return{id:m.id}}
   if(self)self.onmessage=e=>self.postMessage(handle(e.data));
-  return{dealState,solve,handle};
+  return{dealState,solve,handle,natural,naturalWin};
 }
 
 </script>
@@ -364,7 +401,8 @@ const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const TABLES={velvet:['#2a1430','#4b2352'],ink:['#0f1d2c','#1d3552'],clay:['#3e1912','#6e2f22'],moss:['#11281d','#1f4632'],slate:['#1c1d22','#34363f']};
 const BACKS={coral:'#e8604a',teal:'#1f8a86',plum:'#7a3c8c',navy:'#26365e',gold:'#b98a24'};
-let S=Object.assign({draw:3,winnable:true,auto:false,hand:'right',table:'velvet',back:'coral',timer:true,score:'std'},LS.get('sw1.set',{}));
+let S=Object.assign({draw:3,winnable:true,deals:'natural',auto:false,hand:'right',table:'velvet',back:'coral',timer:true,score:'std'},LS.get('sw1.set',{}));
+if(S.winnable===false&&!LS.get('sw1.set',{}).deals)S.deals='random';
 let ST=Object.assign({games:[],daily:{},duo:[]},LS.get('sw1.stats',{}));if(!ST.duo)ST.duo=[];
 let G=null,busy=false,prefetch=null,L={},drag=null;
 const saveSet=()=>LS.set('sw1.set',S),saveStats=()=>LS.set('sw1.stats',ST);
@@ -566,7 +604,7 @@ function simpleHint(){const tops=G.tab.map(c=>c[c.length-1]);
   return G.stock.length||G.waste.length?{k:'wt',d:1}:null}
 async function hint(){if(busy||!G||G.won||finishing)return;if(G.mp==='pot'){toast('Hints are off in shared-pot games');return}G.hints++;const tok=G.moves+':'+G.hist.length;
   toast('Looking for the best move…');
-  const r=await ask('h',{type:'solve',st:toSolver(G),draw:G.draw,limit:250000,ms:4000});
+  const r=await ask('h',{type:'hint',st:toSolver(G),draw:G.draw,seed:G.seed,limit:250000,ms:4000});
   if(!G||tok!==G.moves+':'+G.hist.length)return;
   if(r.status==='win')showMove(r.moves[0]);
   else if(r.status==='lose')toast('No winning line from this position.',G.hist.length?{label:'Rewind',fn:rewind}:null,7000);
@@ -588,27 +626,29 @@ const vegas=()=>5*fCount()-52;
 function hud(){if(!G)return;$('tTime').textContent=fmt(G.time/1000);$('cTime').style.display=S.timer?'':'none';
   $('tMoves').textContent=G.moves;const v=S.score==='vegas';$('lScore').textContent=v?'Vegas':'Score';
   $('tScore').textContent=v?(vegas()<0?'−$'+(-vegas()):'$'+vegas()):G.score;
-  $('mode').textContent=`Draw ${G.draw} · `+(G.daily?'Daily, '+niceDate(G.daily):G.ok?'winnable deal':'random deal');
+  $('mode').textContent=`Draw ${G.draw} · `+(G.daily?'Daily, '+niceDate(G.daily):G.ok?(G.lvl==='expert'?'expert deal':'natural deal'):'random deal');
   $('bUndo').disabled=!G.hist.length||G.won||!!(G.mp&&G.noUndo);
   if(G.mp)$('mode').textContent=(G.mp==='race'?'Race':'Shared pot')+` · Draw ${G.draw} · vs `+duo.oppName}
 function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
 const rand32=()=>{try{return crypto.getRandomValues(new Uint32Array(1))[0]}catch(e){return(Math.random()*4294967296)>>>0}};
-function findSeed(draw){return ask('d',{type:'find',start:rand32(),draw,limit:60000,ms:1500,tries:40})}
-function doPrefetch(){if(S.winnable&&(!prefetch||prefetch.draw!==S.draw))prefetch={draw:S.draw,p:findSeed(S.draw)}}
+const DEALNOTE={natural:'Winnable by sensible, natural play. Checked before every deal.',expert:'Winnable, but sometimes only by an unusual line. For a real challenge.',random:'Any shuffle. Some deals can’t be won.'};
+function findSeed(draw,level){return ask('d',{type:'find',start:rand32(),draw,level:level||'natural',limit:60000,ms:1500,tries:40})}
+function doPrefetch(){const lv=S.deals;if(lv!=='random'&&(!prefetch||prefetch.draw!==S.draw||prefetch.lv!==lv))prefetch={draw:S.draw,lv,p:findSeed(S.draw,lv)}}
 function deal(seed,draw,daily,ok,mp){const d=API.dealState(seed);
   G={seed,draw,daily,ok,stock:d.stock,waste:[],found:[[],[],[],[]],tab:d.tab.map((col,i)=>col.map((c,k)=>({c,up:k>=d.down[i]}))),moves:0,score:0,time:0,started:false,won:false,rec:false,undos:0,hints:0,passes:0,hist:[],t0:0};if(mp)G.mp=mp;
   hud();updFinish();dealAnim();saveGame()}
 async function newGame(opt){opt=opt||{};if(busy)return;if(G&&G.mp){toast('Leave the match first (Together → Leave match)');return}closeSheets();
   if(G&&G.started&&!G.won)recordEnd(false);
   busy=true;finishing=false;const draw=S.draw;let seed,ok=false,daily=opt.daily||null;
+  const lv=S.deals;let level=lv;
   const t=setTimeout(()=>toast(daily?'Preparing the daily deal…':'Shuffling a winnable deal…',null,9000),200);
   try{
-    if(opt.seed!=null){seed=opt.seed;ok=opt.ok;daily=opt.daily||null}
-    else if(daily){const r=await ask('d',{type:'find',start:hashStr('daily:'+daily+':'+draw),draw,limit:120000,ms:0,tries:80});seed=r.seed;ok=r.ok}
-    else if(S.winnable){let r;if(prefetch&&prefetch.draw===draw){r=await prefetch.p;prefetch=null}else r=await findSeed(draw);seed=r.seed;ok=r.ok}
+    if(opt.seed!=null){seed=opt.seed;ok=opt.ok;daily=opt.daily||null;level=opt.level||(ok?'expert':'random')}
+    else if(daily){level='natural';const r=await ask('d',{type:'find',start:hashStr('daily:'+daily+':'+draw+':natural'),draw,level,limit:120000,ms:0});seed=r.seed;ok=r.ok}
+    else if(lv!=='random'){let r;if(prefetch&&prefetch.draw===draw&&prefetch.lv===lv){r=await prefetch.p;prefetch=null}else r=await findSeed(draw,lv);seed=r.seed;ok=r.ok}
     else seed=rand32();
   }finally{clearTimeout(t);hideToast();busy=false}
-  deal(seed,opt.seed!=null?(opt.draw||draw):draw,daily,ok);doPrefetch()}
+  deal(seed,opt.seed!=null?(opt.draw||draw):draw,daily,ok);G.lvl=ok?level:'random';hud();saveGame();doPrefetch()}
 function recordEnd(won){if(!G||G.rec||!G.started||G.mp)return null;G.rec=true;
   const r={d:G.t0,e:Date.now(),m:G.draw,dy:G.daily,w:won?1:0,t:Math.max(1,Math.round(G.time/1000)),mv:G.moves,s:G.score,f:fCount(),u:G.undos,h:G.hints,p:G.passes,v:G.ok?1:0,sd:G.seed};
   ST.games.push(r);if(ST.games.length>30000)ST.games.shift();
@@ -761,7 +801,7 @@ function applyLook(){const t=TABLES[S.table]||TABLES.velvet,r=document.documentE
   document.querySelector('meta[name=theme-color]').content=t[0]}
 function renderMenu(){const segs={setDraw:String(S.draw),setScore:S.score,setHand:S.hand};
   for(const id in segs)$(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===segs[id]));
-  $('setWin').checked=S.winnable;$('setAuto').checked=S.auto;$('setTimer').checked=S.timer;
+  $('setDeals').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.deals));$('dealsNote').textContent=DEALNOTE[S.deals]||'';$('setAuto').checked=S.auto;$('setTimer').checked=S.timer;
   $('setTable').innerHTML=Object.entries(TABLES).map(([k,v])=>`<button data-v="${k}" class="${S.table===k?'on':''}" style="background:radial-gradient(${v[1]},${v[0]})" aria-label="${k} table"></button>`).join('');
   $('setBack').innerHTML=Object.entries(BACKS).map(([k,v])=>`<button data-v="${k}" class="${S.back===k?'on':''}" style="background:${v}" aria-label="${k} backs"></button>`).join('')}
 function setOpt(k,v){S[k]=v;saveSet();renderMenu();applyLook();hud()}
@@ -771,10 +811,10 @@ $('setScore').addEventListener('click',e=>{const b=e.target.closest('button');if
 $('setHand').addEventListener('click',e=>{const b=e.target.closest('button');if(b){setOpt('hand',b.dataset.v);layout()}});
 $('setTable').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setOpt('table',b.dataset.v)});
 $('setBack').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setOpt('back',b.dataset.v)});
-$('setWin').addEventListener('change',e=>{setOpt('winnable',e.target.checked);doPrefetch()});
+$('setDeals').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;setOpt('deals',b.dataset.v);doPrefetch();toast('Applies from your next deal')});
 $('setAuto').addEventListener('change',e=>{setOpt('auto',e.target.checked);if(S.auto)autoplay()});
 $('setTimer').addEventListener('change',e=>setOpt('timer',e.target.checked));
-$('bRestart').addEventListener('click',()=>{if(G)newGame({seed:G.seed,ok:G.ok,daily:G.daily,draw:G.draw})});
+$('bRestart').addEventListener('click',()=>{if(G)newGame({seed:G.seed,ok:G.ok,daily:G.daily,draw:G.draw,level:G.lvl})});
 
 /* sheets */
 const sheetOpen=()=>!!document.querySelector('.sheet.on');
@@ -806,7 +846,7 @@ function start(data){applyLook();applyQueen();setTimeout(giftCheck,900);const g=
   layout();setTimeout(checkJoinHash,300);
   if(g&&g.tab&&g.tab.length===7&&!g.won&&!g.mp){G=g;G.hist=G.hist||[];render(true);hud();updFinish();doPrefetch()}else newGame()}
 /* ---------- play together ---------- */
-const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
+const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,level:'natural',pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
   send(m){try{if(this.conn&&this.conn.open!==false)this.conn.send(m)}catch(e){}}};
 let SOLO=null,reqN=0;
 const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -859,13 +899,13 @@ function onMsg(m){if(!m||typeof m!=='object')return;
 
 /* match flow */
 async function hostStart(){if(!duo.host||!duo.conn||busy)return;busy=true;toast('Shuffling winnable deals…',null,9000);
-  try{const a=await findSeed(duo.draw),b=duo.mode==='pot'?await findSeed(duo.draw):a;
-    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
+  try{const a=await findSeed(duo.draw,duo.level),b=duo.mode==='pot'?await findSeed(duo.draw,duo.level):a;
+    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,level:duo.level,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
   finally{busy=false;hideToast()}}
 function startMatch(m){closeSheets();if(G&&!G.mp&&!SOLO){SOLO=G;saveGame()}
   duo.st='match';duo.mode=m.mode;duo.draw=+m.draw||3;duo.ended=false;duo.stuck=false;duo.firstDone=null;duo.pending=null;duo.opp={f:0,mv:0,t:0,stuck:false,done:false};
   POT=[[],[],[],[],[],[],[],[]];
-  const seed=m.seeds[ME];G=null;deal(seed,duo.draw,null,!!m.ok,m.mode);duo.undo=m.undo!==false;G.noUndo=!duo.undo;layout();hud();oppBar();
+  const seed=m.seeds[ME];G=null;deal(seed,duo.draw,null,!!m.ok,m.mode);G.lvl=m.level==='expert'?'expert':'natural';duo.undo=m.undo!==false;G.noUndo=!duo.undo;layout();hud();oppBar();
   $('opp').hidden=false;busy=true;const ct=$('count');let n=3;ct.hidden=false;ct.textContent=n;
   const tick=setInterval(()=>{n--;if(n>0)ct.textContent=n;else{clearInterval(tick);ct.textContent='Go';setTimeout(()=>ct.hidden=true,500);busy=false;G.started=true;G.t0=Date.now();duoProg()}},800)}
 let progT=0;
@@ -928,6 +968,8 @@ function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
   const modeSeg=`<span class="lab">Game</span><div class="seg" id="dMode"><button data-v="race" class="${duo.mode==='race'?'on':''}">Race, same deal</button><button data-v="pot" class="${duo.mode==='pot'?'on':''}">Shared pot</button></div>
     <p class="note">${duo.mode==='race'?'You both get the identical winnable deal. First to clear it wins.':'You each get your own deck and play onto 8 shared foundations. Most cards in the pot wins; clearing your board first adds 5.'}</p>
     <span class="lab">Cards per draw</span><div class="seg" id="dDraw"><button data-v="1" class="${duo.draw===1?'on':''}">Draw 1</button><button data-v="3" class="${duo.draw===3?'on':''}">Draw 3</button></div>
+    <span class="lab">Deals</span><div class="seg" id="dLevel"><button data-v="natural" class="${duo.level!=='expert'?'on':''}">Natural</button><button data-v="expert" class="${duo.level==='expert'?'on':''}">Expert</button></div>
+    <p class="note">${duo.level==='expert'?'Winnable, but may need an unusual line.':'Winnable by sensible, natural play.'}</p>
     <div class="tg"><label for="dUndo">Allow undo<small>${duo.mode==='pot'?'You can undo moves in your own deck, but never take back a card from the pot':'For both players'}</small></label><input type="checkbox" class="sw" id="dUndo" ${duo.undo?'checked':''}></div>`;
   if(st==='idle'){duo.draw=S.draw;
     b.innerHTML=`<p class="note" style="font-size:15px">Connect two phones and play live. One of you hosts, the other joins with the code.</p>
@@ -945,7 +987,7 @@ function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
     <p class="note">${duo.mode==='pot'?'The game ends once both of you are stuck or done. Playing a card into the pot clears your stuck flag.':'Conceding gives the race to your partner.'}</p>`;
   const on=(id,fn)=>{const e=$(id);if(e)e.addEventListener('click',fn)};
   const segs=(id,k,num)=>{const e=$(id);if(e)e.addEventListener('click',ev=>{const x=ev.target.closest('button');if(x){duo[k]=num?+x.dataset.v:x.dataset.v;renderDuo()}})};
-  segs('dMode','mode');segs('dDraw','draw',true);
+  segs('dMode','mode');segs('dDraw','draw',true);segs('dLevel','level');
   const du=$('dUndo');if(du)du.addEventListener('change',()=>{duo.undo=du.checked});
   const nm=$('dName');if(nm)nm.addEventListener('input',()=>{S.name=nm.value;saveSet()});
   on('dHost',()=>{if(!myName()||myName()==='Player'){}hostOpen()});

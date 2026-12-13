@@ -47,6 +47,41 @@ function solverModule(self){
     else if(m.k==='tt'){const a=n.tab[m.i];const x=a.splice(a.length-m.n);for(const c of x)n.tab[m.j].push(c);fix(n,m.i)}
     else{n.found[m.s]--;n.tab[m.j].push(m.s*13+n.found[m.s])}
     return n}
+  // Human-style player: sees only face-up cards, makes the obvious move, draws when stuck.
+  // With rng it makes different reasonable choices (which column, which target) each playthrough.
+  function natural(st,draw,rng){
+    const mix=a=>{if(rng)for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));const x=a[i];a[i]=a[j];a[j]=x}return a};
+    const tab=st.tab.map(a=>a.slice()),down=st.down.slice(),found=st.found.slice();let stock=st.stock.slice(),waste=st.waste.slice();
+    const top=i=>tab[i].length?tab[i][tab[i].length-1]:-1,fx=i=>{if(down[i]>0&&tab[i].length===down[i])down[i]--};
+    let first=null;const note=m=>{if(!first)first=m};
+    function step(){
+      for(const i of mix([0,1,2,3,4,5,6])){const t=top(i);if(t>=0&&tab[i].length>down[i]&&canF({found},t)){note({k:'tf',i});tab[i].pop();found[S(t)]++;fx(i);return true}}
+      if(waste.length&&canF({found},waste[waste.length-1])){note({k:'wf',d:0});found[S(waste.pop())]++;return true}
+      const order=rng?mix([0,1,2,3,4,5,6]):[0,1,2,3,4,5,6].sort((a,b)=>down[b]-down[a]);
+      for(const i of order){if(!down[i]||tab[i].length===down[i])continue;const c=tab[i][down[i]];
+        for(const j of mix([0,1,2,3,4,5,6])){if(j===i)continue;const t=top(j);
+          if((t<0&&R(c)===12)||fits(c,t)){note({k:'tt',i,n:tab[i].length-down[i],j});for(const x of tab[i].splice(down[i]))tab[j].push(x);fx(i);return true}}}
+      for(let i=0;i<7;i++){for(let b=down[i]+1;b<tab[i].length;b++){if(!canF({found},tab[i][b-1]))continue;const c=tab[i][b];
+        for(let j=0;j<7;j++){if(j!==i&&fits(c,top(j))){note({k:'tt',i,n:tab[i].length-b,j});for(const x of tab[i].splice(b))tab[j].push(x);return true}}}}
+      if(waste.length){const c=waste[waste.length-1];
+        for(const j of mix([0,1,2,3,4,5,6])){const t=top(j);if((t<0&&R(c)===12)||fits(c,t)){note({k:'wt',d:0,j});tab[j].push(waste.pop());return true}}}
+      const kingWaiting=(waste.length&&R(waste[waste.length-1])===12)||tab.some((a,i)=>down[i]>0&&a.length>down[i]&&R(a[down[i]])===12);
+      if(kingWaiting&&!tab.some(a=>!a.length))for(let i=0;i<7;i++){if(down[i]||!tab[i].length||R(tab[i][0])===12)continue;
+        for(let j=0;j<7;j++){if(j!==i&&fits(tab[i][0],top(j))){note({k:'tt',i,n:tab[i].length,j});for(const x of tab[i].splice(0))tab[j].push(x);return true}}}
+      return false}
+    let idle=0,guard=0;
+    while(guard++<3000){
+      if(found[0]+found[1]+found[2]+found[3]===52)return{won:true,first};
+      if(step()){idle=0;continue}
+      if(!stock.length&&!waste.length)break;
+      note({k:'wt',d:1});
+      if(!stock.length){stock=waste.reverse();waste=[]}
+      else{const n=Math.min(draw,stock.length);for(let k=0;k<n;k++)waste.push(stock.pop())}
+      if(++idle>(stock.length+waste.length)/draw+3)break}
+    return{won:false,first}}
+  // A deal is natural if the plain human-style player, or one of 8 varied playthroughs, wins it.
+  function naturalWin(st,draw,seed){const a=natural(st,draw,null);if(a.won)return a;
+    for(let k=1;k<=8;k++){const b=natural(st,draw,rng((seed>>>0)*977+k));if(b.won)return b}return null}
   function solve(st,draw,limit,ms){const seen=new Set();let nodes=0,abort=false;const t0=Date.now();
     function dfs(s){if(abort)return null;
       if(++nodes>limit||(ms&&(nodes&511)===0&&Date.now()-t0>ms)){abort=true;return null}
@@ -61,13 +96,15 @@ function solverModule(self){
     const r=dfs(s0);return{status:r?'win':abort?'limit':'lose',moves:r||[],nodes}}
   function handle(m){
     if(m.type==='solve')return Object.assign({id:m.id},solve(m.st,m.draw,m.limit,m.ms));
-    if(m.type==='find'){for(let k=0;k<(m.tries||40);k++){const seed=(m.start+k)>>>0;
-        if(solve(dealState(seed),m.draw,m.limit,m.ms).status==='win')return{id:m.id,seed,ok:true}}
+    if(m.type==='hint'){const n=naturalWin(m.st,m.draw,m.seed||1);if(n&&n.first)return{id:m.id,status:'win',moves:[n.first],natural:true};
+      return Object.assign({id:m.id},solve(m.st,m.draw,m.limit,m.ms))}
+    if(m.type==='find'){const nat=m.level!=='expert';for(let k=0;k<(nat?600:(m.tries||40));k++){const seed=(m.start+k)>>>0;
+        if(nat?naturalWin(dealState(seed),m.draw,seed):solve(dealState(seed),m.draw,m.limit,m.ms).status==='win')return{id:m.id,seed,ok:true}}
       return{id:m.id,seed:m.start>>>0,ok:false}}
     if(m.type==='rewind'){const t0=Date.now();for(let i=0;i<m.states.length;i++){if(Date.now()-t0>m.total)break;
         if(solve(m.states[i],m.draw,m.limit,m.ms).status==='win')return{id:m.id,index:i}}
       return{id:m.id,index:-1}}
     return{id:m.id}}
   if(self)self.onmessage=e=>self.postMessage(handle(e.data));
-  return{dealState,solve,handle};
+  return{dealState,solve,handle,natural,naturalWin};
 }
