@@ -75,7 +75,7 @@ input.txt.cd{text-transform:uppercase;letter-spacing:.15em;font:600 20px ui-mono
 .bk::before{content:"227";position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;z-index:1;font:italic 700 calc(var(--cw)*.21)/1 var(--serif);color:#fff;letter-spacing:-.02em}
 .qp .q .fc{background:var(--qimg) center/cover;border-width:2px;top:30%;left:6%;right:6%;bottom:4%}
 .qp .q .fc em{display:none}
-.qp .q .fc svg{width:28%;bottom:4%;right:5%;background:var(--card);border-radius:50%;padding:4%;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.qp .q .fc svg{display:none}
 #cropV{position:relative;width:min(300px,80vw);aspect-ratio:1;margin:12px auto;overflow:hidden;border-radius:14px;background:#000;touch-action:none;cursor:grab}
 #cropV img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;user-select:none;-webkit-user-drag:none;pointer-events:none}
 #cropV::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 3px var(--acc);border-radius:inherit;pointer-events:none}
@@ -233,7 +233,7 @@ kbd{font:12px ui-monospace,monospace;background:rgba(255,255,255,.1);border-radi
   <div class="tg"><div>Table</div><div class="sws" id="setTable"></div></div>
   <div class="tg"><div>Card backs</div><div class="sws" id="setBack"></div></div>
   <div class="tg"><div>Queen portrait<small>All four queens wear this face. A photo you choose here stays on this phone.</small></div><div class="qprev" id="qPrev"></div></div>
-  <div class="row"><label class="btn" for="qFile" style="display:inline-flex;align-items:center">Choose photo</label><input type="file" id="qFile" accept="image/*" hidden><button class="btn" id="qReset">Original photo</button><button class="btn" id="qRemove">No portrait</button></div>
+  <div class="row"><label class="btn" for="qFile" style="display:inline-flex;align-items:center">Choose photo</label><input type="file" id="qFile" accept="image/*" hidden><button class="btn" id="qReset">Original portrait</button><button class="btn" id="qRemove">No portrait</button></div>
   <h3>Controls</h3>
   <p class="keys">Tap a card to send it to its best spot, or drag it where you want it. Tap the stock to draw.<br><kbd>Space</kbd> draw · <kbd>Z</kbd> undo · <kbd>H</kbd> hint · <kbd>N</kbd> new deal · <kbd>F</kbd> finish</p>
   <p class="note">In shared-pot games, your partner’s cards in the pot carry a small teal dot.</p>
