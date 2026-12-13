@@ -1,6 +1,6 @@
 /* ---------- gift touches ---------- */
-function applyQueen(){const v=LS.get('tts.queen',null),q=v==='none'?null:(v||'queen.jpg');
-  board.classList.toggle('qp',!!q);if(q)board.style.setProperty('--qimg',`url("${q}")`);else board.style.removeProperty('--qimg');
+function applyQueen(){const v=LS.get('tts.queen',null),q=v==='none'?null:(v||'queen.jpg?v=6');
+  board.classList.toggle('qp',!!q);board.classList.toggle('kp',v!=='none');if(q)board.style.setProperty('--qimg',`url("${q}")`);else board.style.removeProperty('--qimg');
   const p=$('qPrev');if(p)p.style.backgroundImage=q?`url("${q}")`:''}
 const crop={img:null,s:1,min:1,x:0,y:0,V:300};
 function cropDraw(){const i=$('cropI'),c=crop,V=c.V,w=c.img.naturalWidth,h=c.img.naturalHeight;
@@ -21,7 +21,7 @@ $('cropOk').addEventListener('click',()=>{if(!crop.img)return;const c=crop,cv=do
   cv.getContext('2d').drawImage(c.img,-c.x/c.s,-c.y/c.s,c.V/c.s,c.V/c.s,0,0,360,360);
   try{localStorage.setItem('tts.queen',JSON.stringify(cv.toDataURL('image/jpeg',.86)))}catch(e){toast('Not enough space to save the photo');return}
   applyQueen();closeSheets();toast('The queens have a new face')});
-$('qRemove').addEventListener('click',()=>{LS.set('tts.queen','none');applyQueen();toast('Portrait removed')});
+$('qRemove').addEventListener('click',()=>{LS.set('tts.queen','none');applyQueen();toast('Portraits removed')});
 $('qReset').addEventListener('click',()=>{try{localStorage.removeItem('tts.queen')}catch(e){}applyQueen();toast('Back to the original portrait')});
 
 function giftCheck(){const now=new Date(),yr=now.getFullYear();
