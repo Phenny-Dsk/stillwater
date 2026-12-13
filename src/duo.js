@@ -1,5 +1,5 @@
 /* ---------- play together ---------- */
-const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
+const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
   send(m){try{if(this.conn&&this.conn.open!==false)this.conn.send(m)}catch(e){}}};
 let SOLO=null,reqN=0;
 const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -15,7 +15,7 @@ function wrapBC(code,role){const ch=new BroadcastChannel('sw-'+code);const c={op
 function hostOpen(){duo.host=true;ME='h';duo.code=mkCode();duo.st='waiting';renderDuo();
   if(useBC){const c=wrapBC(duo.code,'h');c.on('data',m=>{if(m.type==='hello'&&!duo.conn){duo.conn=c}onMsg(m)});duo.conn=null;duo._bc=c;return}
   if(typeof Peer==='undefined'){duoErr('Play together needs an internet connection.');return}
-  const peer=new Peer('stillwater-'+duo.code,{debug:0});duo.peer=peer;
+  const peer=new Peer('twotwentyseven-'+duo.code,{debug:0});duo.peer=peer;
   peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();hostOpen()}else if(e.type!=='peer-unavailable')duoErr('Connection problem: '+(e.type||'unknown'))});
   peer.on('disconnected',()=>{if(duo.peer===peer&&!peer.destroyed)setTimeout(()=>{try{peer.reconnect()}catch(e){}},1500)});
   peer.on('connection',c=>{c.on('open',()=>{if(duo.conn&&duo.conn!==c){try{duo.conn.close()}catch(e){}}duo.conn=c;bindConn(c)})})}
@@ -25,7 +25,7 @@ function guestJoin(code){code=(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   if(useBC){const c=wrapBC(code,'g');duo.conn=c;c.on('data',onMsg);c.send({type:'hello',name:myName()});return}
   if(typeof Peer==='undefined'){duoErr('Play together needs an internet connection.');return}
   if(!duo.peer||duo.peer.destroyed){duo.peer=new Peer({debug:0});duo.peer.on('error',e=>{if(e.type==='peer-unavailable'){if(duo.st==='joining')duoErr('No game found with that code. Check it and try again.');else rejoin()}else if(duo.st==='joining')duoErr('Connection problem: '+(e.type||'unknown'))})}
-  const go=()=>{const c=duo.peer.connect('stillwater-'+code,{reliable:true});c.on('open',()=>{duo.conn=c;bindConn(c);duo.retry=0;c.send({type:'hello',name:myName(),resume:duo.st==='match'})})};
+  const go=()=>{const c=duo.peer.connect('twotwentyseven-'+code,{reliable:true});c.on('open',()=>{duo.conn=c;bindConn(c);duo.retry=0;c.send({type:'hello',name:myName(),resume:duo.st==='match'})})};
   if(duo.peer.open)go();else duo.peer.once('open',go)}
 function rejoin(){if(duo.st==='idle'||duo.host)return;connState();if(duo.retry++>40)return;setTimeout(()=>{if(!duo.conn&&duo.st!=='idle'){try{if(duo.peer&&duo.peer.disconnected)duo.peer.reconnect()}catch(e){}guestJoin(duo.code)}},2500)}
 function duoErr(msg){toast(msg,null,5000);leave(true)}
@@ -53,12 +53,12 @@ function onMsg(m){if(!m||typeof m!=='object')return;
 /* match flow */
 async function hostStart(){if(!duo.host||!duo.conn||busy)return;busy=true;toast('Shuffling winnable deals…',null,9000);
   try{const a=await findSeed(duo.draw),b=duo.mode==='pot'?await findSeed(duo.draw):a;
-    const m={type:'start',mode:duo.mode,draw:duo.draw,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
+    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
   finally{busy=false;hideToast()}}
 function startMatch(m){closeSheets();if(G&&!G.mp&&!SOLO){SOLO=G;saveGame()}
   duo.st='match';duo.mode=m.mode;duo.draw=+m.draw||3;duo.ended=false;duo.stuck=false;duo.firstDone=null;duo.pending=null;duo.opp={f:0,mv:0,t:0,stuck:false,done:false};
   POT=[[],[],[],[],[],[],[],[]];
-  const seed=m.seeds[ME];G=null;deal(seed,duo.draw,null,!!m.ok,m.mode);layout();hud();oppBar();
+  const seed=m.seeds[ME];G=null;deal(seed,duo.draw,null,!!m.ok,m.mode);duo.undo=m.undo!==false;G.noUndo=!duo.undo;layout();hud();oppBar();
   $('opp').hidden=false;busy=true;const ct=$('count');let n=3;ct.hidden=false;ct.textContent=n;
   const tick=setInterval(()=>{n--;if(n>0)ct.textContent=n;else{clearInterval(tick);ct.textContent='Go';setTimeout(()=>ct.hidden=true,500);busy=false;G.started=true;G.t0=Date.now();duoProg()}},800)}
 let progT=0;
@@ -120,7 +120,8 @@ function leave(quiet){if(!quiet)duo.send({type:'bye'});
 function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
   const modeSeg=`<span class="lab">Game</span><div class="seg" id="dMode"><button data-v="race" class="${duo.mode==='race'?'on':''}">Race, same deal</button><button data-v="pot" class="${duo.mode==='pot'?'on':''}">Shared pot</button></div>
     <p class="note">${duo.mode==='race'?'You both get the identical winnable deal. First to clear it wins.':'You each get your own deck and play onto 8 shared foundations. Most cards in the pot wins; clearing your board first adds 5.'}</p>
-    <span class="lab">Cards per draw</span><div class="seg" id="dDraw"><button data-v="1" class="${duo.draw===1?'on':''}">Draw 1</button><button data-v="3" class="${duo.draw===3?'on':''}">Draw 3</button></div>`;
+    <span class="lab">Cards per draw</span><div class="seg" id="dDraw"><button data-v="1" class="${duo.draw===1?'on':''}">Draw 1</button><button data-v="3" class="${duo.draw===3?'on':''}">Draw 3</button></div>
+    <div class="tg"><label for="dUndo">Allow undo<small>${duo.mode==='pot'?'You can undo moves in your own deck, but never take back a card from the pot':'For both players'}</small></label><input type="checkbox" class="sw" id="dUndo" ${duo.undo?'checked':''}></div>`;
   if(st==='idle'){duo.draw=S.draw;
     b.innerHTML=`<p class="note" style="font-size:15px">Connect two phones and play live. One of you hosts, the other joins with the code.</p>
     <label class="lab" for="dName">Your name</label><input class="txt" id="dName" maxlength="20" autocomplete="off" value="${esc(S.name||'')}" placeholder="Shown to your partner">
@@ -132,12 +133,13 @@ function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
   else if(st==='joining')b.innerHTML=`<p class="note" style="font-size:15px">Connecting to game ${esc(duo.code)}…</p><div class="row"><button class="btn" id="dCancel">Cancel</button></div>`;
   else if(st==='lobby')b.innerHTML=duo.host?`<p style="font-size:17px">Connected to <b>${esc(duo.oppName)}</b>.</p>${modeSeg}<div class="row"><button class="btn p" id="dStart">Start match</button><button class="btn" id="dCancel">Leave</button></div>`
     :`<p style="font-size:17px">Connected to <b>${esc(duo.oppName)}</b>.</p><p class="note">Waiting for them to pick a game and start…</p><div class="row"><button class="btn" id="dCancel">Leave</button></div>`;
-  else b.innerHTML=`<p style="font-size:17px">${duo.mode==='race'?'Racing':'Sharing a pot with'} <b>${esc(duo.oppName)}</b>${duo.conn?'':' (reconnecting…)'}</p>
+  else b.innerHTML=`<p style="font-size:17px">${duo.mode==='race'?'Racing':'Sharing a pot with'} <b>${esc(duo.oppName)}</b>${duo.conn?'':' (reconnecting…)'}</p><p class="note">Undo is ${duo.undo?'on':'off'} for this match.</p>
     <div class="row">${duo.mode==='pot'?`<button class="btn ${duo.stuck?'p':''}" id="dStuck">${duo.stuck?'I can move again':'I’m stuck'}</button>`:`<button class="btn" id="dConcede">Concede</button>`}<button class="btn" id="dCancel">Leave match</button></div>
     <p class="note">${duo.mode==='pot'?'The game ends once both of you are stuck or done. Playing a card into the pot clears your stuck flag.':'Conceding gives the race to your partner.'}</p>`;
   const on=(id,fn)=>{const e=$(id);if(e)e.addEventListener('click',fn)};
   const segs=(id,k,num)=>{const e=$(id);if(e)e.addEventListener('click',ev=>{const x=ev.target.closest('button');if(x){duo[k]=num?+x.dataset.v:x.dataset.v;renderDuo()}})};
   segs('dMode','mode');segs('dDraw','draw',true);
+  const du=$('dUndo');if(du)du.addEventListener('change',()=>{duo.undo=du.checked});
   const nm=$('dName');if(nm)nm.addEventListener('input',()=>{S.name=nm.value;saveSet()});
   on('dHost',()=>{if(!myName()||myName()==='Player'){}hostOpen()});
   on('dJoin',()=>guestJoin($('dCode').value));
