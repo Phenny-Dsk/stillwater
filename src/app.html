@@ -518,7 +518,7 @@ function hud(){if(!G)return;$('tTime').textContent=fmt(G.time/1000);$('cTime').s
   $('tScore').textContent=v?(vegas()<0?'−$'+(-vegas()):'$'+vegas()):G.score;
   $('mode').textContent=`Draw ${G.draw} · `+(G.daily?'Daily, '+niceDate(G.daily):G.ok?(G.lvl==='expert'?'expert deal':'natural deal'):'random deal');
   $('bUndo').disabled=!G.hist.length||G.won||!!(G.mp&&G.noUndo);
-  if(G.mp)$('mode').textContent=(G.mp==='race'?'Race':'Shared pot')+` · Draw ${G.draw} · vs `+duo.oppName}
+  if(G.mp)$('mode').textContent=(G.mp==='race'?'Race':'Shared pot')+(duo.bo>1?` · Game ${duo.ser.n} · ${duo.ser[ME]}–${duo.ser[ME==='h'?'g':'h']}`:` · Draw ${G.draw} · vs `+duo.oppName)}
 function hashStr(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
 const rand32=()=>{try{return crypto.getRandomValues(new Uint32Array(1))[0]}catch(e){return(Math.random()*4294967296)>>>0}};
 const DEALNOTE={natural:'Winnable by sensible, natural play. Checked before every deal.',expert:'Winnable, but sometimes only by an unusual line. For a real challenge.',random:'Any shuffle. Some deals can’t be won.'};
@@ -651,6 +651,8 @@ function renderDuoStats(){const body=$('stBody'),D=ST.duo;
   <h3>Head to head</h3>${barsHTML(opps.map(o=>{const ms=D.filter(m=>m.opp===o);return[esc(o),ms.filter(m=>m.w===1).length,0,ms.length]}),r=>r[1]+' of '+r[3])}
   <h3>Races</h3>${kv([['Races won',rw.length,'of '+race.length],['Best race time',rf.length?fmt(Math.min(...rf.map(m=>m.me.t))):'—'],['Avg winning race',rf.length?fmt(avg(rf.map(m=>m.me.t))):'—'],['Races they conceded',rw.length-rf.length],['Avg cards home when losing',race.filter(m=>m.w===0).length?avg(race.filter(m=>m.w===0).map(m=>m.me.f)).toFixed(1):'—']])}
   <h3>Shared pot</h3>${kv([['Pots won',pw.length,'of '+pot.length],['Your avg cards in pot',pot.length?avg(pot.map(m=>m.me.f)).toFixed(1):'—'],['Their avg cards in pot',pot.length?avg(pot.map(m=>m.op.f)).toFixed(1):'—'],['Biggest pot win',pw.length?'+'+Math.max(...pw.map(m=>m.me.f-m.op.f)):'—','cards'],['Boards cleared',pot.filter(m=>m.me.f===52).length]])}
+  ${(ST.series||[]).length?(()=>{const SR=ST.series,b3=SR.filter(x=>x.bo===3),b5=SR.filter(x=>x.bo===5),sw=SR.filter(x=>x.w);
+    return`<h3>Series</h3>${kv([['Series won',sw.length,'of '+SR.length],['Best of 3',b3.length?b3.filter(x=>x.w).length+'–'+b3.filter(x=>!x.w).length:'—'],['Best of 5',b5.length?b5.filter(x=>x.w).length+'–'+b5.filter(x=>!x.w).length:'—'],['Sweeps',sw.filter(x=>x.op===0).length,'won without dropping a game']])}`})():''}
   <h3>Streak</h3>${kv([['Current match streak',run],['Longest match streak',best]])}
   <h3>Recent matches</h3><div class="scroll"><table><thead><tr><th>When</th><th>Game</th><th>Against</th><th>Result</th><th>You</th><th>Them</th></tr></thead><tbody>
   ${D.slice(-25).reverse().map(m=>`<tr><td>${new Date(m.e).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</td><td>${m.mode==='race'?'Race':'Pot'}</td><td>${esc(m.opp)}</td><td class="${m.w===1?'won':''}">${m.w===1?'Won':m.w===.5?'Tie':'Lost'}</td><td>${m.mode==='race'?(m.me.done?fmt(m.me.t):m.me.f+' home'):m.me.f}</td><td>${m.mode==='race'?(m.op.done?fmt(m.op.t):m.op.f+' home'):m.op.f}</td></tr>`).join('')}</tbody></table></div>`}

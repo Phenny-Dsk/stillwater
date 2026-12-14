@@ -1,5 +1,5 @@
 /* ---------- play together ---------- */
-const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,level:'natural',pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
+const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,level:'natural',bo:1,ser:{h:0,g:0,n:0},pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
   send(m){try{if(this.conn&&this.conn.open!==false)this.conn.send(m)}catch(e){}}};
 let SOLO=null,reqN=0;
 const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -47,16 +47,19 @@ function onMsg(m){if(!m||typeof m!=='object')return;
     case 'done':if(duo.host){duo.opp.t=+m.t||duo.opp.t;duo.opp.mv=+m.mv||duo.opp.mv;duo.opp.f=52;duo.opp.done=true;hostRaceDone('g')}break;
     case 'concede':if(duo.host)endMatch(G.mp==='race'?'h':null);break;
     case 'end':showEnd(m);break;
-    case 'rematch':if(duo.host)hostStart();break;
+    case 'rematch':if(duo.host){if(!serOver()&&duo.bo>1&&duo.ended)toast(duo.oppName+' is ready for the next game');else hostStart(false)}break;
     case 'bye':toast(duo.oppName+' left the match',null,4000);leave(true);break}}
 
 /* match flow */
-async function hostStart(){if(!duo.host||!duo.conn||busy)return;busy=true;toast('Shuffling winnable deals…',null,9000);
+const need=()=>Math.ceil((duo.bo||1)/2),serOver=()=>duo.ser.h>=need()||duo.ser.g>=need();
+async function hostStart(fresh){if(!duo.host||!duo.conn||busy)return;
+  if(fresh||serOver()||!duo.ser.n)duo.ser={h:0,g:0,n:0};duo.ser.n++;
+  busy=true;toast('Shuffling winnable deals…',null,9000);
   try{const a=await findSeed(duo.draw,duo.level),b=duo.mode==='pot'?await findSeed(duo.draw,duo.level):a;
-    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,level:duo.level,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
+    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,level:duo.level,bo:duo.bo,ser:duo.ser,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
   finally{busy=false;hideToast()}}
 function startMatch(m){closeSheets();if(G&&!G.mp&&!SOLO){SOLO=G;saveGame()}
-  duo.st='match';duo.mode=m.mode;duo.draw=+m.draw||3;duo.ended=false;duo.stuck=false;duo.firstDone=null;duo.pending=null;duo.opp={f:0,mv:0,t:0,stuck:false,done:false};
+  duo.st='match';duo.mode=m.mode;duo.draw=+m.draw||3;duo.bo=[1,3,5].includes(+m.bo)?+m.bo:1;if(m.ser)duo.ser={h:+m.ser.h||0,g:+m.ser.g||0,n:+m.ser.n||1};duo.ended=false;duo.stuck=false;duo.firstDone=null;duo.pending=null;duo.opp={f:0,mv:0,t:0,stuck:false,done:false};
   POT=[[],[],[],[],[],[],[],[]];
   const seed=m.seeds[ME];G=null;deal(seed,duo.draw,null,!!m.ok,m.mode);G.lvl=m.level==='expert'?'expert':'natural';duo.undo=m.undo!==false;G.noUndo=!duo.undo;layout();hud();oppBar();
   $('opp').hidden=false;busy=true;const ct=$('count');let n=3;ct.hidden=false;ct.textContent=n;
@@ -95,18 +98,23 @@ function endMatch(winner){if(!duo.host||duo.ended)return;
   const h=stat('h'),g=stat('g');
   if(G.mp==='pot'){h.f=potHome('h');g.f=potHome('g');const sh=h.f+(duo.firstDone==='h'?5:0),sg=g.f+(duo.firstDone==='g'?5:0);h.pts=sh;g.pts=sg;winner=sh>sg?'h':sg>sh?'g':'tie'}
   else if(winner==='g'){g.done=true}
-  const m={type:'end',mode:G.mp,winner,h,g,first:duo.firstDone};duo.send(m);showEnd(m)}
-function showEnd(m){if(duo.ended)return;duo.ended=true;if(G)G.won=true;hud();
+  if(winner==='h'||winner==='g')duo.ser[winner]++;
+  const m={type:'end',mode:G.mp,winner,h,g,first:duo.firstDone,bo:duo.bo,ser:duo.ser};duo.send(m);showEnd(m)}
+function showEnd(m){if(duo.ended)return;duo.ended=true;if(G)G.won=true;if(m.ser)duo.ser={h:+m.ser.h||0,g:+m.ser.g||0,n:+m.ser.n||1};hud();
   const me=m[ME],op=m[OPP()],w=m.winner===ME?1:m.winner==='tie'?.5:0;
   ST.duo.push({e:Date.now(),mode:m.mode,w,opp:duo.oppName,me:{f:me.f,t:me.t,mv:me.mv,done:!!me.done},op:{f:op.f,t:op.t,mv:op.mv,done:!!op.done}});saveStats();
   const who=duo.oppName||'Your partner';
-  $('resH').textContent=w===1?'You won':w===.5?'It’s a tie':who+' won';
+  const bo=duo.bo||1,sm=duo.ser[ME],so=duo.ser[OPP()],over=bo===1||serOver();
+  if(bo>1&&over){const won=sm>so;ST.series=ST.series||[];ST.series.push({e:Date.now(),mode:m.mode,bo,w:won?1:0,me:sm,op:so,opp:duo.oppName});saveStats();
+    $('resH').textContent=won?'You won the series':who+' won the series'}
+  else $('resH').textContent=(w===1?'You won':w===.5?'It’s a tie':who+' won')+(bo>1?` game ${duo.ser.n}`:'');
+  const serLine=bo>1?`<p style="font-size:20px;margin:6px 0 0"><b>${sm}–${so}</b> <span class="note">${over?'final, best of '+bo:'in the best of '+bo+', first to '+need()}${w===.5&&!over?' · ties don’t count':''}</span></p>`:'';
   const line=(n,x)=>m.mode==='race'?`<div><span>${esc(n)}</span><b>${x.done?fmt(x.t):x.f+' home'}</b><i>${x.mv} moves</i></div>`:`<div><span>${esc(n)}</span><b>${x.pts!=null?x.pts:x.f}</b><i>${x.f} card${x.f===1?'':'s'} in pot</i></div>`;
-  $('resBody').innerHTML=`<p class="note" style="font-size:15px">${m.mode==='race'?(w===1?'You finished first.':w===0?esc(who)+' finished first.':''):'Most cards in the shared pot wins. Clearing your whole board first is worth 5 extra.'}</p>
+  $('resBody').innerHTML=serLine+`<p class="note" style="font-size:15px">${m.mode==='race'?(w===1?'You finished first.':w===0?esc(who)+' finished first.':''):'Most cards in the shared pot wins. Clearing your whole board first is worth 5 extra.'}</p>
    <div class="kv" style="margin-top:14px">${line('You',me)}${line(who,op)}</div>`;
-  $('resAgain').textContent=duo.host?'Rematch':'Ask for a rematch';
+  $('resAgain').textContent=!over?(duo.host?'Next game':'Ready for the next game'):duo.host?(bo>1?'New series':'Rematch'):(bo>1?'Ask for a new series':'Ask for a rematch');
   if(w===1&&!RM)celebrate();setTimeout(()=>openSheet('shRes'),700)}
-$('resAgain').addEventListener('click',()=>{if(!duo.conn){toast('Not connected');return}if(duo.host)hostStart();else{duo.send({type:'rematch'});toast('Asked '+duo.oppName+' for a rematch')}});
+$('resAgain').addEventListener('click',()=>{if(!duo.conn){toast('Not connected');return}if(duo.host)hostStart(false);else{duo.send({type:'rematch'});toast(serOver()||duo.bo===1?'Asked '+duo.oppName+' for a rematch':'Told '+duo.oppName+' you’re ready')}});
 $('resLeave').addEventListener('click',()=>leave());
 
 function leave(quiet){if(!quiet)duo.send({type:'bye'});
@@ -123,6 +131,7 @@ function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
     <span class="lab">Cards per draw</span><div class="seg" id="dDraw"><button data-v="1" class="${duo.draw===1?'on':''}">Draw 1</button><button data-v="3" class="${duo.draw===3?'on':''}">Draw 3</button></div>
     <span class="lab">Deals</span><div class="seg" id="dLevel"><button data-v="natural" class="${duo.level!=='expert'?'on':''}">Natural</button><button data-v="expert" class="${duo.level==='expert'?'on':''}">Expert</button></div>
     <p class="note">${duo.level==='expert'?'Winnable, but may need an unusual line.':'Winnable by sensible, natural play.'}</p>
+    <span class="lab">Match</span><div class="seg" id="dBo"><button data-v="1" class="${duo.bo===1?'on':''}">Single game</button><button data-v="3" class="${duo.bo===3?'on':''}">Best of 3</button><button data-v="5" class="${duo.bo===5?'on':''}">Best of 5</button></div>
     <div class="tg"><label for="dUndo">Allow undo<small>${duo.mode==='pot'?'You can undo moves in your own deck, but never take back a card from the pot':'For both players'}</small></label><input type="checkbox" class="sw" id="dUndo" ${duo.undo?'checked':''}></div>`;
   if(st==='idle'){duo.draw=S.draw;
     b.innerHTML=`<p class="note" style="font-size:15px">Connect two phones and play live. One of you hosts, the other joins with the code.</p>
@@ -140,13 +149,13 @@ function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
     <p class="note">${duo.mode==='pot'?'The game ends once both of you are stuck or done. Playing a card into the pot clears your stuck flag.':'Conceding gives the race to your partner.'}</p>`;
   const on=(id,fn)=>{const e=$(id);if(e)e.addEventListener('click',fn)};
   const segs=(id,k,num)=>{const e=$(id);if(e)e.addEventListener('click',ev=>{const x=ev.target.closest('button');if(x){duo[k]=num?+x.dataset.v:x.dataset.v;renderDuo()}})};
-  segs('dMode','mode');segs('dDraw','draw',true);segs('dLevel','level');
+  segs('dMode','mode');segs('dDraw','draw',true);segs('dLevel','level');segs('dBo','bo',true);
   const du=$('dUndo');if(du)du.addEventListener('change',()=>{duo.undo=du.checked});
   const nm=$('dName');if(nm)nm.addEventListener('input',()=>{S.name=nm.value;saveSet()});
   on('dHost',()=>{if(!myName()||myName()==='Player'){}hostOpen()});
   on('dJoin',()=>guestJoin($('dCode').value));
   on('dShare',async()=>{const u=location.origin+location.pathname+'#join-'+duo.code;try{await navigator.clipboard.writeText(u);toast('Invite link copied')}catch(e){toast(u,null,8000)}});
-  on('dCancel',()=>leave());on('dStart',hostStart);
+  on('dCancel',()=>leave());on('dStart',()=>hostStart(true));
   on('dStuck',()=>setStuck(!duo.stuck));on('dConcede',()=>{if(duo.host)endMatch('g');else duo.send({type:'concede'})})}
 function checkJoinHash(){const m=/^#join-([A-Za-z0-9]{4,6})$/.exec(location.hash);if(!m)return;duo.prefill=m[1].toUpperCase();try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}openSheet('shDuo')}
 addEventListener('hashchange',checkJoinHash);
