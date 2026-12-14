@@ -1,5 +1,5 @@
 /* ---------- gift touches ---------- */
-function applyQueen(){const v=LS.get('tts.queen',null),q=v==='none'?null:(v||'queen.jpg?v=6');
+function applyQueen(){const v=LS.get('tts.queen',null),q=v==='none'?null:(v||'queen.jpg?v=7');
   board.classList.toggle('qp',!!q);board.classList.toggle('kp',v!=='none');if(q)board.style.setProperty('--qimg',`url("${q}")`);else board.style.removeProperty('--qimg');
   const p=$('qPrev');if(p)p.style.backgroundImage=q?`url("${q}")`:''}
 const crop={img:null,s:1,min:1,x:0,y:0,V:300};
