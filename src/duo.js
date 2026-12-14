@@ -78,7 +78,7 @@ function potPlay(from,pile){if(!G||G.won||duo.ended)return false;const cards=car
   if(!duo.conn){toast('Waiting for the connection…');return false}
   duo.pending={id:++reqN,from,c};duo.send({type:'req',id:reqN,c});
   setTimeout(()=>{if(duo.pending&&duo.pending.id===reqN){duo.pending=null;render();toast('No answer, try again')}},4000);return true}
-function commitPot(from,mut){act(()=>{mut();removeFrom(from);G.score+=10;return true});G.hist=[];if(duo.stuck){duo.stuck=false}hud();duoProg()}
+function commitPot(from,mut){const c0=cardsAt(from)[0];if(c0!=null)SND.play('home',rank(c0));act(()=>{mut();removeFrom(from);G.score+=10;return true});G.hist=[];if(duo.stuck){duo.stuck=false}hud();duoProg()}
 function hostReq(m){const c=+m.c;if(!(c>=0&&c<52)||POT.some(p=>p.some(o=>o.o==='g'&&o.c===c))){duo.send({type:'rej',id:m.id});return}
   const i=potTarget(c);if(i<0){duo.send({type:'rej',id:m.id});return}
   POT[i].push({o:'g',c});duo.send({type:'acc',id:m.id,pot:POT});render();oppBar();
