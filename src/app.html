@@ -764,6 +764,7 @@ addEventListener('pagehide',saveGame);
 const ro=new ResizeObserver(()=>layout());ro.observe(board);
 
 function start(data){applyLook();applyQueen();setTimeout(giftCheck,900);const g=(data&&data.G)||LS.get('sw1.game',null);
+  if(resumeMatch()==='match'){setTimeout(checkJoinHash,300);return}
   layout();setTimeout(checkJoinHash,300);
   if(g&&g.tab&&g.tab.length===7&&!g.won&&!g.mp){G=g;G.hist=G.hist||[];render(true);hud();updFinish();doPrefetch()}else newGame()}
 /*DUO*/

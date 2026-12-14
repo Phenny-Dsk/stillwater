@@ -874,10 +874,11 @@ addEventListener('pagehide',saveGame);
 const ro=new ResizeObserver(()=>layout());ro.observe(board);
 
 function start(data){applyLook();applyQueen();setTimeout(giftCheck,900);const g=(data&&data.G)||LS.get('sw1.game',null);
+  if(resumeMatch()==='match'){setTimeout(checkJoinHash,300);return}
   layout();setTimeout(checkJoinHash,300);
   if(g&&g.tab&&g.tab.length===7&&!g.won&&!g.mp){G=g;G.hist=G.hist||[];render(true);hud();updFinish();doPrefetch()}else newGame()}
 /* ---------- play together ---------- */
-const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,level:'natural',bo:1,ser:{h:0,g:0,n:0},pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,last:null,retry:0,
+const duo={st:'idle',host:false,code:'',conn:null,peer:null,oppName:'',mode:'race',draw:3,undo:true,level:'natural',bo:1,ser:{h:0,g:0,n:0},pending:null,opp:{f:0,mv:0,t:0,stuck:false,done:false},stuck:false,firstDone:null,ended:false,retry:0,lastStart:null,lastEnd:null,heard:0,
   send(m){try{if(this.conn&&this.conn.open!==false)this.conn.send(m)}catch(e){}}};
 let SOLO=null,reqN=0;
 const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -885,43 +886,95 @@ const mkCode=()=>{let s='';for(let i=0;i<5;i++)s+=CODECH[rand32()%CODECH.length]
 const myName=()=>(S.name||'').trim().slice(0,20)||'Player';
 const OPP=()=>ME==='h'?'g':'h';
 const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const PID=c=>'twotwentyseven-'+c;
+
+/* the match is saved on both phones so closing the app never loses it */
+const MKEY='tts.match',MGKEY='tts.mgame';
+function saveMatch(){if(duo.st==='idle'||duo.st==='joining'){try{localStorage.removeItem(MKEY);localStorage.removeItem(MGKEY)}catch(e){}return}
+  LS.set(MKEY,{v:1,t:Date.now(),host:duo.host,code:duo.code,st:duo.st,oppName:duo.oppName,mode:duo.mode,draw:duo.draw,undo:duo.undo,level:duo.level,bo:duo.bo,ser:duo.ser,ended:duo.ended,stuck:duo.stuck,firstDone:duo.firstDone,opp:duo.opp,pot:POT,lastStart:duo.lastStart,lastEnd:duo.lastEnd});
+  if(G&&G.mp)LS.set(MGKEY,Object.assign({},G,{hist:G.hist.slice(-80)}))}
+function resumeMatch(){const m=LS.get(MKEY,null);if(!m||Date.now()-m.t>12*3600e3||!['match','lobby','waiting'].includes(m.st))return false;
+  let g=null;if(m.st==='match'){g=LS.get(MGKEY,null);if(!g||!g.tab)return false}
+  Object.assign(duo,{host:!!m.host,code:m.code,st:m.st,oppName:m.oppName||'',mode:m.mode,draw:m.draw,undo:m.undo!==false,level:m.level,bo:m.bo||1,ser:m.ser||{h:0,g:0,n:0},ended:!!m.ended,stuck:!!m.stuck,firstDone:m.firstDone||null,opp:m.opp||duo.opp,lastStart:m.lastStart||null,lastEnd:m.lastEnd||null,resumed:true});
+  ME=duo.host?'h':'g';if(Array.isArray(m.pot)&&m.pot.length===8)POT=m.pot;
+  if(g){G=g;$('opp').hidden=false;layout();prevKey.fill('');render(true);hud();oppBar();updFinish();connState();
+    if(duo.ended&&duo.lastEnd){const le=duo.lastEnd;setTimeout(()=>{if(duo.ended&&duo.lastEnd===le){duo.ended=false;showEnd(le,true)}},300)}}
+  connect();return g?'match':'lobby'}
 
 /* transport: PeerJS between phones; BroadcastChannel between tabs when ?bc=1 (testing) */
 const useBC=/[?&]bc=1/.test(location.search);
 function wrapBC(code,role){const ch=new BroadcastChannel('sw-'+code);const c={open:true,_h:{},on(ev,fn){this._h[ev]=fn},send(m){ch.postMessage({r:role,m})},close(){ch.close();this.open=false}};
   ch.onmessage=e=>{if(e.data.r!==role&&c._h.data)c._h.data(e.data.m)};return c}
-function hostOpen(){duo.host=true;ME='h';duo.code=mkCode();duo.st='waiting';renderDuo();
-  if(useBC){const c=wrapBC(duo.code,'h');c.on('data',m=>{if(m.type==='hello'&&!duo.conn){duo.conn=c}onMsg(m)});duo.conn=null;duo._bc=c;return}
-  if(typeof Peer==='undefined'){duoErr('Play together needs an internet connection.');return}
-  const peer=new Peer('twotwentyseven-'+duo.code,{debug:0});duo.peer=peer;
-  peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();hostOpen()}else if(e.type!=='peer-unavailable')duoErr('Connection problem: '+(e.type||'unknown'))});
-  peer.on('disconnected',()=>{if(duo.peer===peer&&!peer.destroyed)setTimeout(()=>{try{peer.reconnect()}catch(e){}},1500)});
-  peer.on('connection',c=>{c.on('open',()=>{if(duo.conn&&duo.conn!==c){try{duo.conn.close()}catch(e){}}duo.conn=c;bindConn(c)})})}
-function bindConn(c){c.on('data',onMsg);c.on('close',()=>{if(duo.conn===c){duo.conn=null;connState();if(!duo.host&&duo.st!=='idle')rejoin()}})}
+function hostOpen(){duo.host=true;ME='h';duo.code=mkCode();duo.st='waiting';duo.resumed=false;renderDuo();saveMatch();connect()}
 function guestJoin(code){code=(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length<4){toast('Enter the 5-letter code');return}
-  duo.host=false;ME='g';duo.code=code;duo.st='joining';renderDuo();
-  if(useBC){const c=wrapBC(code,'g');duo.conn=c;c.on('data',onMsg);c.send({type:'hello',name:myName()});return}
-  if(typeof Peer==='undefined'){duoErr('Play together needs an internet connection.');return}
-  if(!duo.peer||duo.peer.destroyed){duo.peer=new Peer({debug:0});duo.peer.on('error',e=>{if(e.type==='peer-unavailable'){if(duo.st==='joining')duoErr('No game found with that code. Check it and try again.');else rejoin()}else if(duo.st==='joining')duoErr('Connection problem: '+(e.type||'unknown'))})}
-  const go=()=>{const c=duo.peer.connect('twotwentyseven-'+code,{reliable:true});c.on('open',()=>{duo.conn=c;bindConn(c);duo.retry=0;c.send({type:'hello',name:myName(),resume:duo.st==='match'})})};
-  if(duo.peer.open)go();else duo.peer.once('open',go)}
-function rejoin(){if(duo.st==='idle'||duo.host)return;connState();if(duo.retry++>40)return;setTimeout(()=>{if(!duo.conn&&duo.st!=='idle'){try{if(duo.peer&&duo.peer.disconnected)duo.peer.reconnect()}catch(e){}guestJoin(duo.code)}},2500)}
+  duo.host=false;ME='g';duo.code=code;duo.st='joining';duo.resumed=false;renderDuo();connect()}
+function connect(){if(duo.st==='idle')return;
+  if(useBC){if(!duo._bc){const c=wrapBC(duo.code,ME);duo._bc=c;c.on('data',m=>{if(!duo.conn)duo.conn=c;onMsg(m)})}
+    if(!duo.host){duo.conn=duo._bc;sendHello()}else duo._bc.send({type:'who'});return}
+  if(typeof Peer==='undefined'){if(duo.st==='joining'||duo.st==='waiting')duoErr('Play together needs an internet connection.');return}
+  duo.host?hostPeer():guestConnect()}
+function hostPeer(){const p=duo.peer;
+  if(p&&!p.destroyed){if(p.disconnected){try{p.reconnect()}catch(e){}}return}
+  const peer=new Peer(PID(duo.code),{debug:0});duo.peer=peer;
+  peer.on('error',e=>{if(duo.peer!==peer)return;
+    if(e.type==='unavailable-id'){try{peer.destroy()}catch(_){}duo.peer=null;
+      if(duo.st==='waiting'&&!duo.resumed){duo.code=mkCode();renderDuo();saveMatch()}   // new game: pick another code
+      setTimeout(hostPeer,3000)}                                                     // resuming: keep our code, it frees up shortly
+    else if(e.type!=='peer-unavailable'){setTimeout(()=>{if(duo.peer===peer&&peer.disconnected&&!peer.destroyed){try{peer.reconnect()}catch(_){}}},3000)}});
+  peer.on('disconnected',()=>setTimeout(()=>{if(duo.peer===peer&&peer.disconnected&&!peer.destroyed){try{peer.reconnect()}catch(_){}}},1500));
+  peer.on('close',()=>{if(duo.peer===peer){duo.peer=null;if(duo.st!=='idle')setTimeout(hostPeer,2000)}});
+  peer.on('connection',c=>{c.on('open',()=>{if(duo.conn&&duo.conn!==c){try{duo.conn.close()}catch(e){}}duo.conn=c;duo.heard=Date.now();bindConn(c);connState()})})}
+function guestConnect(){if(duo.st==='idle'||duo.host)return;clearTimeout(duo._rt);
+  let p=duo.peer;
+  if(!p||p.destroyed){p=duo.peer=new Peer({debug:0});
+    p.on('error',e=>{if(duo.peer!==p)return;if(e.type==='peer-unavailable'&&duo.st==='joining'&&!duo.resumed){duoErr('No game found with that code. Check it and try again.');return}rejoinSoon()});
+    p.on('disconnected',()=>setTimeout(()=>{if(duo.peer===p&&p.disconnected&&!p.destroyed){try{p.reconnect()}catch(_){}}},1000))}
+  const go=()=>{if(duo.conn&&duo.conn.open&&Date.now()-duo.heard<9000)return;
+    const c=p.connect(PID(duo.code),{reliable:true});
+    const to=setTimeout(()=>{if(duo.conn!==c){try{c.close()}catch(_){}rejoinSoon()}},9000);
+    c.on('open',()=>{clearTimeout(to);if(duo.conn&&duo.conn!==c){try{duo.conn.close()}catch(_){}}duo.conn=c;duo.heard=Date.now();duo.retry=0;bindConn(c);sendHello();connState()});
+    c.on('error',()=>{clearTimeout(to);rejoinSoon()})};
+  if(p.open)go();else{if(p.disconnected&&!p.destroyed){try{p.reconnect()}catch(_){}}p.once('open',go)}}
+function rejoinSoon(){if(duo.host||duo.st==='idle')return;clearTimeout(duo._rt);duo._rt=setTimeout(guestConnect,Math.min(8000,1200+duo.retry++*600))}
+function bindConn(c){c.on('data',onMsg);c.on('close',()=>{if(duo.conn===c){duo.conn=null;connState();rejoinSoon()}})}
+function dropConn(){const c=duo.conn;duo.conn=null;try{if(c&&c.close&&!useBC)c.close()}catch(e){}connState();rejoinSoon()}
+function sendHello(){duo.send({type:'hello',name:myName(),resume:duo.st==='match'||duo.st==='lobby',n:duo.ser.n||0,ended:duo.ended,
+  prog:G&&G.mp?{f:fCount(),mv:G.moves,t:Math.round(G.time/1000),stuck:duo.stuck,done:fCount()===52}:null})}
 function duoErr(msg){toast(msg,null,5000);leave(true)}
-function connState(){$('oDot').classList.toggle('off',!duo.conn);if(duo.st==='match'&&!duo.conn)$('oInfo').textContent='reconnecting…'}
+function connState(){const on=!!duo.conn;$('oDot').classList.toggle('off',!on);if(duo.st==='match'&&!on)$('oInfo').textContent='reconnecting…';else if(on)oppBar()}
+
+/* heartbeat: notice a dead link within ~10s and reconnect, and again the moment the app comes back */
+setInterval(()=>{if(duo.st==='idle')return;if(duo.conn){duo.send({type:'ping'});if(Date.now()-duo.heard>10000)dropConn()}
+  else if(!useBC){if(duo.host)hostPeer();else if(!duo._rt)rejoinSoon()}},3000);
+document.addEventListener('visibilitychange',()=>{if(duo.st==='idle')return;
+  if(document.hidden){saveMatch();return}
+  if(useBC){connect();return}
+  if(duo.host){hostPeer();duo.send({type:'ping'})}
+  else{if(!duo.conn||Date.now()-duo.heard>4000){dropConn();clearTimeout(duo._rt);guestConnect()}else duo.send({type:'ping'})}});
+addEventListener('pagehide',()=>{if(duo.st!=='idle')saveMatch()});
 
 /* messages */
-function onMsg(m){if(!m||typeof m!=='object')return;
+function onMsg(m){if(!m||typeof m!=='object')return;duo.heard=Date.now();if(!duo.conn&&duo._bc)duo.conn=duo._bc;
   switch(m.type){
+    case 'ping':duo.send({type:'pong'});break;
+    case 'pong':break;
+    case 'who':if(!duo.host)sendHello();break;
     case 'hello':duo.oppName=String(m.name||'Player').slice(0,20);
-      if(duo.host){duo.send({type:'welcome',name:myName()});if(duo.st==='match'&&m.resume)duo.send({type:'pot',pot:POT});else if(duo.st!=='match')duo.st='lobby'}
-      connState();renderDuo();break;
-    case 'welcome':duo.oppName=String(m.name||'Player').slice(0,20);if(duo.st==='joining')duo.st='lobby';connState();renderDuo();break;
-    case 'start':startMatch(m);break;
+      if(duo.host){duo.send({type:'welcome',name:myName(),st:duo.st});
+        if(duo.st==='match'){
+          if(duo.lastStart&&(m.n||0)<duo.ser.n)duo.send(duo.lastStart);           // they missed the start of this game
+          else if(duo.ended&&duo.lastEnd)duo.send(duo.lastEnd);                   // they missed how it ended
+          else{duo.send({type:'pot',pot:POT});if(m.prog)onMsg(Object.assign({type:'prog'},m.prog));
+            if(m.prog&&m.prog.done&&G&&G.mp==='race'&&!duo.ended)onMsg({type:'done',t:m.prog.t,mv:m.prog.mv})}}
+        else if(duo.st==='waiting')duo.st='lobby'}
+      connState();renderDuo();saveMatch();break;
+    case 'welcome':duo.oppName=String(m.name||'Player').slice(0,20);if(duo.st==='joining')duo.st='lobby';connState();renderDuo();saveMatch();break;
+    case 'start':if(duo.st==='match'&&m.ser&&duo.ser.n===+m.ser.n&&!duo.ended&&G&&G.mp)break;startMatch(m);break;
     case 'prog':duo.opp=Object.assign(duo.opp,{f:+m.f||0,mv:+m.mv||0,t:+m.t||0,stuck:!!m.stuck,done:!!m.done});oppBar();if(duo.host)checkEnd();break;
     case 'req':if(duo.host)hostReq(m);break;
     case 'acc':if(duo.pending&&duo.pending.id===m.id){const p=duo.pending;duo.pending=null;commitPot(p.from,()=>{POT=m.pot})}break;
     case 'rej':if(duo.pending&&duo.pending.id===m.id){const p=duo.pending;duo.pending=null;render();shake([p.c]);toast('Too slow, that spot was just taken')}break;
-    case 'pot':if(Array.isArray(m.pot)&&m.pot.length===8){POT=m.pot;render();oppBar();hud()}break;
+    case 'pot':if(Array.isArray(m.pot)&&m.pot.length===8){POT=m.pot;render();oppBar();hud();saveMatch()}break;
     case 'done':if(duo.host){duo.opp.t=+m.t||duo.opp.t;duo.opp.mv=+m.mv||duo.opp.mv;duo.opp.f=52;duo.opp.done=true;hostRaceDone('g')}break;
     case 'concede':if(duo.host)endMatch(G.mp==='race'?'h':null);break;
     case 'end':showEnd(m);break;
@@ -934,16 +987,16 @@ async function hostStart(fresh){if(!duo.host||!duo.conn||busy)return;
   if(fresh||serOver()||!duo.ser.n)duo.ser={h:0,g:0,n:0};duo.ser.n++;
   busy=true;toast('Shuffling winnable deals…',null,9000);
   try{const a=await findSeed(duo.draw,duo.level),b=duo.mode==='pot'?await findSeed(duo.draw,duo.level):a;
-    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,level:duo.level,bo:duo.bo,ser:duo.ser,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.send(m);busy=false;startMatch(m)}
+    const m={type:'start',mode:duo.mode,draw:duo.draw,undo:duo.undo,level:duo.level,bo:duo.bo,ser:duo.ser,seeds:{h:a.seed,g:b.seed},ok:a.ok&&b.ok};duo.lastStart=m;duo.send(m);busy=false;startMatch(m)}
   finally{busy=false;hideToast()}}
-function startMatch(m){closeSheets();if(G&&!G.mp&&!SOLO){SOLO=G;saveGame()}
+function startMatch(m){closeSheets();duo.lastStart=m;duo.lastEnd=null;if(G&&!G.mp&&!SOLO){SOLO=G;saveGame()}
   duo.st='match';duo.mode=m.mode;duo.draw=+m.draw||3;duo.bo=[1,3,5].includes(+m.bo)?+m.bo:1;if(m.ser)duo.ser={h:+m.ser.h||0,g:+m.ser.g||0,n:+m.ser.n||1};duo.ended=false;duo.stuck=false;duo.firstDone=null;duo.pending=null;duo.opp={f:0,mv:0,t:0,stuck:false,done:false};
   POT=[[],[],[],[],[],[],[],[]];
   const seed=m.seeds[ME];G=null;deal(seed,duo.draw,null,!!m.ok,m.mode);G.lvl=m.level==='expert'?'expert':'natural';duo.undo=m.undo!==false;G.noUndo=!duo.undo;layout();hud();oppBar();
-  $('opp').hidden=false;busy=true;const ct=$('count');let n=3;ct.hidden=false;ct.textContent=n;
+  $('opp').hidden=false;saveMatch();busy=true;const ct=$('count');let n=3;ct.hidden=false;ct.textContent=n;
   const tick=setInterval(()=>{n--;if(n>0)ct.textContent=n;else{clearInterval(tick);ct.textContent='Go';setTimeout(()=>ct.hidden=true,500);busy=false;G.started=true;G.t0=Date.now();duoProg()}},800)}
-let progT=0;
-function duoProg(){if(!G||!G.mp)return;oppBar();clearTimeout(progT);progT=setTimeout(()=>duo.send({type:'prog',f:fCount(),mv:G.moves,t:Math.round(G.time/1000),stuck:duo.stuck,done:fCount()===52}),120)}
+let progT=0,mqT=0;const queueMatch=()=>{clearTimeout(mqT);mqT=setTimeout(saveMatch,250)};
+function duoProg(){if(!G||!G.mp)return;oppBar();queueMatch();clearTimeout(progT);progT=setTimeout(()=>duo.send({type:'prog',f:fCount(),mv:G.moves,t:Math.round(G.time/1000),stuck:duo.stuck,done:fCount()===52}),120)}
 setInterval(()=>{if(G&&G.mp&&duo.st==='match'){duoProg()}},2500);
 function oppBar(){if(!G||!G.mp)return;const me=fCount(),o=duo.opp;
   $('oName').textContent=duo.oppName||'Partner';$('oMe').style.width=me/52*100+'%';$('oThem').style.width=o.f/52*100+'%';
@@ -977,13 +1030,13 @@ function endMatch(winner){if(!duo.host||duo.ended)return;
   if(G.mp==='pot'){h.f=potHome('h');g.f=potHome('g');const sh=h.f+(duo.firstDone==='h'?5:0),sg=g.f+(duo.firstDone==='g'?5:0);h.pts=sh;g.pts=sg;winner=sh>sg?'h':sg>sh?'g':'tie'}
   else if(winner==='g'){g.done=true}
   if(winner==='h'||winner==='g')duo.ser[winner]++;
-  const m={type:'end',mode:G.mp,winner,h,g,first:duo.firstDone,bo:duo.bo,ser:duo.ser};duo.send(m);showEnd(m)}
-function showEnd(m){if(duo.ended)return;duo.ended=true;if(G)G.won=true;if(m.ser)duo.ser={h:+m.ser.h||0,g:+m.ser.g||0,n:+m.ser.n||1};hud();
+  const m={type:'end',mode:G.mp,winner,h,g,first:duo.firstDone,bo:duo.bo,ser:duo.ser};duo.lastEnd=m;duo.send(m);showEnd(m)}
+function showEnd(m,replay){if(duo.ended)return;duo.ended=true;duo.lastEnd=m;if(G)G.won=true;if(m.ser)duo.ser={h:+m.ser.h||0,g:+m.ser.g||0,n:+m.ser.n||1};hud();
   const me=m[ME],op=m[OPP()],w=m.winner===ME?1:m.winner==='tie'?.5:0;
-  ST.duo.push({e:Date.now(),mode:m.mode,w,opp:duo.oppName,me:{f:me.f,t:me.t,mv:me.mv,done:!!me.done},op:{f:op.f,t:op.t,mv:op.mv,done:!!op.done}});saveStats();
+  if(!replay)ST.duo.push({e:Date.now(),mode:m.mode,w,opp:duo.oppName,me:{f:me.f,t:me.t,mv:me.mv,done:!!me.done},op:{f:op.f,t:op.t,mv:op.mv,done:!!op.done}});saveStats();
   const who=duo.oppName||'Your partner';
   const bo=duo.bo||1,sm=duo.ser[ME],so=duo.ser[OPP()],over=bo===1||serOver();
-  if(bo>1&&over){const won=sm>so;ST.series=ST.series||[];ST.series.push({e:Date.now(),mode:m.mode,bo,w:won?1:0,me:sm,op:so,opp:duo.oppName});saveStats();
+  if(bo>1&&over){const won=sm>so;ST.series=ST.series||[];if(!replay)ST.series.push({e:Date.now(),mode:m.mode,bo,w:won?1:0,me:sm,op:so,opp:duo.oppName});saveStats();
     $('resH').textContent=won?'You won the series':who+' won the series'}
   else $('resH').textContent=(w===1?'You won':w===.5?'It’s a tie':who+' won')+(bo>1?` game ${duo.ser.n}`:'');
   const serLine=bo>1?`<p style="font-size:20px;margin:6px 0 0"><b>${sm}–${so}</b> <span class="note">${over?'final, best of '+bo:'in the best of '+bo+', first to '+need()}${w===.5&&!over?' · ties don’t count':''}</span></p>`:'';
@@ -991,13 +1044,13 @@ function showEnd(m){if(duo.ended)return;duo.ended=true;if(G)G.won=true;if(m.ser)
   $('resBody').innerHTML=serLine+`<p class="note" style="font-size:15px">${m.mode==='race'?(w===1?'You finished first.':w===0?esc(who)+' finished first.':''):'Most cards in the shared pot wins. Clearing your whole board first is worth 5 extra.'}</p>
    <div class="kv" style="margin-top:14px">${line('You',me)}${line(who,op)}</div>`;
   $('resAgain').textContent=!over?(duo.host?'Next game':'Ready for the next game'):duo.host?(bo>1?'New series':'Rematch'):(bo>1?'Ask for a new series':'Ask for a rematch');
-  if(w===1&&!RM)celebrate();setTimeout(()=>openSheet('shRes'),700)}
+  saveMatch();if(w===1&&!RM&&!replay)celebrate();setTimeout(()=>openSheet('shRes'),replay?100:700)}
 $('resAgain').addEventListener('click',()=>{if(!duo.conn){toast('Not connected');return}if(duo.host)hostStart(false);else{duo.send({type:'rematch'});toast(serOver()||duo.bo===1?'Asked '+duo.oppName+' for a rematch':'Told '+duo.oppName+' you’re ready')}});
 $('resLeave').addEventListener('click',()=>leave());
 
 function leave(quiet){if(!quiet)duo.send({type:'bye'});
-  try{if(duo._bc)duo._bc.close()}catch(e){}try{if(duo.conn)duo.conn.close()}catch(e){}try{if(duo.peer)duo.peer.destroy()}catch(e){}
-  const was=G&&G.mp;Object.assign(duo,{st:'idle',conn:null,peer:null,_bc:null,pending:null,ended:false,oppName:''});
+  try{if(duo._bc)duo._bc.close()}catch(e){}try{if(duo.conn&&duo.conn!==duo._bc)duo.conn.close()}catch(e){}try{if(duo.peer)duo.peer.destroy()}catch(e){}clearTimeout(duo._rt);
+  const was=G&&G.mp;Object.assign(duo,{st:'idle',conn:null,peer:null,_bc:null,_rt:0,pending:null,ended:false,oppName:'',lastStart:null,lastEnd:null,resumed:false,retry:0});saveMatch();
   $('opp').hidden=true;closeSheets();
   if(was){G=SOLO||LS.get('sw1.game',null);SOLO=null;if(G&&G.tab&&!G.won&&!G.mp){layout();prevKey.fill('');render(true);hud();updFinish()}else{G=null;layout();newGame()}}
   else renderDuo()}
@@ -1037,7 +1090,6 @@ function renderDuo(){const b=$('duoBody');if(!b)return;const st=duo.st;
   on('dStuck',()=>setStuck(!duo.stuck));on('dConcede',()=>{if(duo.host)endMatch('g');else duo.send({type:'concede'})})}
 function checkJoinHash(){const m=/^#join-([A-Za-z0-9]{4,6})$/.exec(location.hash);if(!m)return;duo.prefill=m[1].toUpperCase();try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}openSheet('shDuo')}
 addEventListener('hashchange',checkJoinHash);
-addEventListener('beforeunload',()=>{if(duo.conn)duo.send({type:'bye'})});
 
 /* ---------- gift touches ---------- */
 function applyQueen(){const v=LS.get('tts.queen',null),q=v==='none'?null:(v||'queen.jpg?v=7');
